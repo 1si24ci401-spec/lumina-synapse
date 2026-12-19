@@ -16,6 +16,7 @@ import type {
 } from '../utils/zenithCrypto';
 import { executeAegisPipeline, probeClusterConnectivity } from '../utils/zenithDispatcher';
 import type { AegisPayload, PipelineResult } from '../utils/zenithDispatcher';
+import { getStoredForensicIncidents } from '../lib/forensicLogger';
 
 // Enhanced Block interface aligned with Substrate runtime header & MPT state storage
 interface SubstrateBlock {
@@ -44,6 +45,10 @@ interface ForensicIncident {
   tCapture: string;
   incidentHash: string; // tau_incident
   blockIndex: number;
+  reason?: string;
+  targetUser?: string;
+  severity?: string;
+  status?: string;
 }
 
 interface FLNodeState {
@@ -123,10 +128,54 @@ function App({ onBack, onNavigate }: { onBack?: () => void; onNavigate?: (view: 
   ]);
 
   // --- TAB 3: Forensic Evidence Vault State ---
-  const [incidents, setIncidents] = useState<ForensicIncident[]>([]);
+  const [incidents, setIncidents] = useState<ForensicIncident[]>(() => getStoredForensicIncidents());
   const [attackerIp, setAttackerIp] = useState('198.51.100.42');
   const [fingerprintTcp, setFingerprintTcp] = useState('0x9a88b77c61e2');
   const [canaryId, setCanaryId] = useState('CYPHER-CANARY-ALPHA-99');
+
+  // Sync stored honeytrap forensic incidents from local storage AND real SQLite DB (:9944)
+  useEffect(() => {
+    const refreshIncidents = async () => {
+      const stored = getStoredForensicIncidents();
+      let dbIncidents: ForensicIncident[] = [];
+      try {
+        const res = await fetch('http://127.0.0.1:9944/ledger/forensic', { signal: AbortSignal.timeout(1500) });
+        if (res.ok) {
+          const data = await res.json();
+          if (Array.isArray(data.incidents)) {
+            dbIncidents = data.incidents.map((item: any) => ({
+              id: item.id,
+              attackerIp: item.attackerIp || '127.0.0.1',
+              fingerprintTcp: item.fingerprintTcp || '0x000000000000',
+              canaryId: item.canaryId || 'CYPHER-CANARY-AUTH',
+              tCapture: item.tCapture || '',
+              incidentHash: item.incidentHash || '',
+              blockIndex: item.blockIndex ?? 0,
+              reason: item.reason,
+              targetUser: item.targetUser,
+              severity: item.severity || 'CRITICAL',
+              status: item.status || 'ATTRIBUTED_AND_SEALED',
+            }));
+          }
+        }
+      } catch {
+        // Offline fallback uses localStorage
+      }
+      const combined = [...dbIncidents, ...stored];
+      if (combined.length > 0) {
+        setIncidents((prev) => {
+          const map = new Map<string, ForensicIncident>();
+          [...combined, ...prev].forEach((item) => {
+            if (!map.has(item.id)) map.set(item.id, item);
+          });
+          return Array.from(map.values());
+        });
+      }
+    };
+    refreshIncidents();
+    const timer = setInterval(refreshIncidents, 3000);
+    return () => clearInterval(timer);
+  }, []);
 
   // --- TAB 4: Code Generation State ---
   const [genLanguage, setGenLanguage] = useState<'javascript' | 'python'>('javascript');
@@ -1918,7 +1967,18 @@ pub mod pallet_proof_of_agency {
 
           {/* Incident Log Vault List */}
           <div className="glass-panel" style={{ padding: '2rem' }}>
-            <h3 style={{ color: '#fff', marginBottom: '1rem' }}>Immutable Forensic Incident Receipts ({incidents.length})</h3>
+            <div className="flex justify-between items-center mb-4">
+              <div>
+                <h3 style={{ color: '#fff', margin: 0 }}>Immutable Forensic Incident Receipts ({incidents.length})</h3>
+                <p style={{ color: 'var(--text-muted)', fontSize: '0.8rem', marginTop: '0.25rem' }}>
+                  Real-time adversarial attribution captured via Honey Trap & Canary Beacons, sealed with IEEE Section 6 Proof-of-Agency.
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="w-2 h-2 rounded-full bg-red-400 animate-ping" />
+                <span className="text-xs font-mono text-red-400 font-semibold">HONEY VAULT ACTIVE</span>
+              </div>
+            </div>
 
             {incidents.length === 0 ? (
               <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem', textAlign: 'center', margin: '2rem 0' }}>
@@ -1926,24 +1986,95 @@ pub mod pallet_proof_of_agency {
               </p>
             ) : (
               <div className="flex flex-col gap-4">
-                {incidents.map((inc) => (
-                  <div key={inc.id} className="glass-panel" style={{ padding: '1.25rem', borderLeft: '4px solid #ef4444' }}>
-                    <div className="flex justify-between items-center" style={{ marginBottom: '0.5rem' }}>
-                      <span style={{ fontWeight: 700, color: '#f87171' }}>{inc.id}</span>
-                      <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>{inc.tCapture}</span>
-                    </div>
+                {incidents.map((inc) => {
+                  const isHoneyTrap = (inc.reason || '').toLowerCase().includes('honey') || (inc.canaryId || '').toLowerCase().includes('honey');
+                  return (
+                    <div
+                      key={inc.id}
+                      className="glass-panel"
+                      style={{
+                        padding: '1.25rem',
+                        borderLeft: isHoneyTrap ? '4px solid #ef4444' : '4px solid #f59e0b',
+                        background: isHoneyTrap ? 'rgba(239, 68, 68, 0.05)' : 'rgba(255, 255, 255, 0.02)'
+                      }}
+                    >
+                      <div className="flex justify-between items-center" style={{ marginBottom: '0.75rem' }}>
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span style={{ fontWeight: 700, color: isHoneyTrap ? '#f87171' : '#fbbf24', fontFamily: 'monospace' }}>
+                            {inc.id}
+                          </span>
+                          {isHoneyTrap && (
+                            <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-red-950/80 text-red-300 border border-red-500/40">
+                              HONEY TRAP CAPTURED: UNMATCHED LOGIN FILE
+                            </span>
+                          )}
+                          {inc.targetUser && (
+                            <span className="px-2 py-0.5 rounded text-[10px] font-mono bg-purple-950/60 text-purple-300 border border-purple-500/30">
+                              Target: {inc.targetUser}
+                            </span>
+                          )}
+                        </div>
+                        <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', fontFamily: 'monospace' }}>
+                          {inc.tCapture}
+                        </span>
+                      </div>
 
-                    <div className="grid-controls" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '0.75rem', fontSize: '0.8rem' }}>
-                      <div><span style={{ color: 'var(--text-muted)' }}>Attacker IP:</span> {inc.attackerIp}</div>
-                      <div><span style={{ color: 'var(--text-muted)' }}>TCP Fingerprint:</span> {inc.fingerprintTcp}</div>
-                      <div><span style={{ color: 'var(--text-muted)' }}>Canary Trap:</span> {inc.canaryId}</div>
-                    </div>
+                      {/* Prominent Attacker IP Banner */}
+                      <div
+                        style={{
+                          marginBottom: '0.75rem',
+                          padding: '0.65rem 0.9rem',
+                          borderRadius: '8px',
+                          background: 'rgba(0, 0, 0, 0.4)',
+                          border: '1px solid rgba(239, 68, 68, 0.25)',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          flexWrap: 'wrap',
+                          gap: '0.5rem'
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                          <span style={{ color: 'var(--text-muted)', fontSize: '0.75rem', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                            Attacker System IP:
+                          </span>
+                          <span
+                            style={{
+                              fontFamily: 'monospace',
+                              fontWeight: 700,
+                              fontSize: '0.95rem',
+                              color: '#fca5a5',
+                              background: 'rgba(239, 68, 68, 0.15)',
+                              padding: '2px 8px',
+                              borderRadius: '4px',
+                              border: '1px solid rgba(239, 68, 68, 0.4)'
+                            }}
+                          >
+                            {inc.attackerIp}
+                          </span>
+                        </div>
+                        <span style={{ fontSize: '0.75rem', color: 'var(--accent-cyan)', fontFamily: 'monospace' }}>
+                          Substrate Block #{inc.blockIndex || 1045}
+                        </span>
+                      </div>
 
-                    <div style={{ marginTop: '0.75rem', borderTop: '1px dashed rgba(255,255,255,0.08)', paddingTop: '0.5rem', fontFamily: 'monospace', fontSize: '0.8rem' }}>
-                      <span style={{ color: 'var(--accent-cyan)' }}>Tau_incident Digest:</span> {inc.incidentHash}
+                      <div className="grid-controls" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '0.75rem', fontSize: '0.8rem' }}>
+                        <div><span style={{ color: 'var(--text-muted)' }}>TCP Fingerprint:</span> <code style={{ color: '#cbd5e1' }}>{inc.fingerprintTcp}</code></div>
+                        <div><span style={{ color: 'var(--text-muted)' }}>Canary Trap:</span> <code style={{ color: '#cbd5e1' }}>{inc.canaryId}</code></div>
+                        {inc.reason && (
+                          <div style={{ gridColumn: '1 / -1' }}>
+                            <span style={{ color: 'var(--text-muted)' }}>Intrusion Trigger:</span>{' '}
+                            <span style={{ color: '#f87171' }}>{inc.reason}</span>
+                          </div>
+                        )}
+                      </div>
+
+                      <div style={{ marginTop: '0.75rem', borderTop: '1px dashed rgba(255,255,255,0.08)', paddingTop: '0.5rem', fontFamily: 'monospace', fontSize: '0.75rem', wordBreak: 'break-all' }}>
+                        <span style={{ color: 'var(--accent-cyan)' }}>Tau_incident Digest:</span> {inc.incidentHash}
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>

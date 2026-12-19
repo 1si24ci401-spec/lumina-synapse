@@ -380,7 +380,8 @@ export default function WorkstationPane({
           </div>
         </div>
       </div>
-      )}
     </div>
+    )}
+  </div>
   );
 }

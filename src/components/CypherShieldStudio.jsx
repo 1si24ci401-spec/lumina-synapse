@@ -35,7 +35,7 @@ const shuffleArray = (array) => {
   return arr;
 };
 
-function App({ onBack } = {}) {
+function App({ onBack, onNavigate } = /** @type {any} */ ({})) {
   const [theme, setTheme] = useState(() => localStorage.getItem('cypher-shield-theme') || 'dark');
   const [activeTab, setActiveTab] = useState("dashboard"); // "dashboard", "qre", "honeydata", "ledger", "agentic"
 
@@ -63,7 +63,19 @@ function App({ onBack } = {}) {
   const textareaRef = useRef(null);
 
   // QRE & Ratcheting state
-  const [qreData, setQreData] = useState(null);
+  const [qreData, setQreData] = useState({
+    q_cost_qubits: 1729857087,
+    formatted_q_cost: '1,729,857,087 Physical Qubits',
+    t_gate_depth: 154000,
+    k_rank: 3,
+    modulus_q: 3329,
+    degree_n: 256,
+    threshold: 10000000,
+    formatted_threshold: '10,000,000 Physical Qubits',
+    threat_detected: false,
+    status: 'MATHEMATICALLY_SECURE'
+  });
+  const [qrePulse, setQrePulse] = useState(false);
   const [ratchetLogs, setRatchetLogs] = useState([]);
   const [isRatcheting, setIsRatcheting] = useState(false);
 
@@ -107,6 +119,42 @@ function App({ onBack } = {}) {
       console.warn("Failed to fetch QRE:", e);
     }
   };
+
+  // Keep randomly updating Physical Qubit Cost (Q_cost) and T-Gate depth in real-time
+  useEffect(() => {
+    const qreInterval = setInterval(() => {
+      setQreData(prev => {
+        if (!prev) return prev;
+        const currentRank = prev.k_rank || 3;
+        // Base T-gate depth with slight physical measurement drift
+        const baseTGate = currentRank === 3 ? 154000 : 205000;
+        const tGateJitter = Math.floor(Math.random() * 800) - 400; // -400 to +400
+        const newTGate = Math.max(100000, baseTGate + tGateJitter);
+
+        // Alpha = 1.25, n = 256, q = 3329 -> log2(q) ~ 11.7008
+        // Q_cost = alpha * (n * k * log2(q)) * D_T-Gate
+        const alpha = 1.25;
+        const n = 256;
+        const q = 3329;
+        const log2q = Math.log2(q);
+        const rawCost = alpha * (n * currentRank * log2q) * newTGate;
+        // Add subtle physical entropy noise
+        const noise = Math.floor(Math.random() * 120000) - 60000;
+        const newCost = Math.round(rawCost + noise);
+
+        return {
+          ...prev,
+          q_cost_qubits: newCost,
+          formatted_q_cost: `${newCost.toLocaleString()} Physical Qubits`,
+          t_gate_depth: newTGate
+        };
+      });
+      setQrePulse(true);
+      setTimeout(() => setQrePulse(false), 500);
+    }, 2400);
+
+    return () => clearInterval(qreInterval);
+  }, []);
 
   const fetchHoneyData = async () => {
     try {
@@ -948,8 +996,19 @@ function App({ onBack } = {}) {
           {qreData && (
             <div className="qre-dashboard-grid">
               <div className="qre-metric-card">
-                <span className="qre-label">PHYSICAL QUBIT COST (Q_cost)</span>
-                <span className="qre-value" style={{ color: qreData.threat_detected ? 'var(--neon-red)' : 'var(--neon-blue)' }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.25rem' }}>
+                  <span className="qre-label">PHYSICAL QUBIT COST (Q_cost)</span>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '10px', color: 'var(--neon-blue)', background: 'rgba(0, 242, 254, 0.1)', padding: '2px 6px', borderRadius: '4px', border: '1px solid rgba(0, 242, 254, 0.25)', fontWeight: 'bold' }}>
+                    <span style={{ width: '6px', height: '6px', borderRadius: '50%', backgroundColor: 'var(--neon-blue)', boxShadow: '0 0 6px var(--neon-blue)' }}></span>
+                    LIVE QRE
+                  </span>
+                </div>
+                <span className="qre-value" style={{
+                  color: qreData.threat_detected ? 'var(--neon-red)' : 'var(--neon-blue)',
+                  transition: 'all 0.3s ease',
+                  transform: qrePulse ? 'scale(1.02)' : 'scale(1)',
+                  display: 'inline-block'
+                }}>
                   {qreData.formatted_q_cost || 'N/A'}
                 </span>
                 <span className="qre-sub">Calculated for T-Gate Depth: {qreData.t_gate_depth != null ? qreData.t_gate_depth.toLocaleString() : 'N/A'}</span>

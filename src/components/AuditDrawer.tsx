@@ -41,8 +41,9 @@ export default function AuditDrawer({
   onClose: () => void
 }) {
   const [liveBlocks, setLiveBlocks] = useState<any[]>([])
-  const [blockHeight, setBlockHeight] = useState<number>(4821)
-  const [merkleRoot, setMerkleRoot] = useState<string>('0x9b3e7c02a41f88d5e0177b9c3fa2e6104d55ab90…004f')
+  const [blockHeight, setBlockHeight] = useState<number>(0)
+  const [merkleRoot, setMerkleRoot] = useState<string>('0x…')
+  const [chainValid, setChainValid] = useState<boolean | null>(null)
   const [isLive, setIsLive] = useState(false)
 
   useEffect(() => {
@@ -51,19 +52,24 @@ export default function AuditDrawer({
     let cancelled = false
     async function loadData() {
       try {
-        const [stateRes, blocksRes] = await Promise.all([
+        const [stateRes, blocksRes, verifyRes] = await Promise.all([
           fetch(`${ZENITH_MESH_URL}/ledger/state`, { signal: AbortSignal.timeout(1500) }),
           fetch(`${ZENITH_MESH_URL}/ledger/latest?limit=6`, { signal: AbortSignal.timeout(1500) }),
+          fetch(`${ZENITH_MESH_URL}/ledger/verify`, { signal: AbortSignal.timeout(1500) }),
         ])
 
         if (stateRes.ok && blocksRes.ok && !cancelled) {
           const stateData = await stateRes.json()
           const blocksData = await blocksRes.json()
-          setBlockHeight(stateData.current_block ?? 1048)
-          if (blocksData.length > 0 && blocksData[0].merkleRoot) {
-            setMerkleRoot(blocksData[0].merkleRoot)
+          setBlockHeight(stateData.current_block ?? 0)
+          if (Array.isArray(blocksData) && blocksData.length > 0 && (blocksData[0].merkleRoot || blocksData[0].stateRoot)) {
+            setMerkleRoot(blocksData[0].stateRoot || blocksData[0].merkleRoot)
           }
-          setLiveBlocks(blocksData)
+          setLiveBlocks(Array.isArray(blocksData) ? blocksData : [])
+          if (verifyRes.ok) {
+            const vData = await verifyRes.json()
+            setChainValid(Boolean(vData.valid))
+          }
           setIsLive(true)
         }
       } catch {
@@ -80,13 +86,19 @@ export default function AuditDrawer({
   }, [open])
 
   const extrinsicsToRender = isLive && liveBlocks.length > 0
-    ? liveBlocks.map((b) => ({
-        ts: new Date(b.timestamp * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
-        intent: b.intentDigest ? `${b.intentDigest.slice(0, 6)}…${b.intentDigest.slice(-4)}` : b.evidenceHash ? `${b.evidenceHash.slice(0, 6)}…` : '0x…',
-        tool: b.type === 'FORENSIC_INCIDENT' ? 'honey://breach' : 'poa://commit',
-        proof: b.txHash ? `${b.txHash.slice(0, 6)}…${b.txHash.slice(-4)}` : '0x…',
-        status: b.status === 'EVIDENCE_SEALED' ? 'Sealed' : 'Finalized',
-      }))
+    ? liveBlocks.map((b) => {
+        const rawTs = b.timestampUnix ?? (typeof b.timestamp === 'number' ? b.timestamp : null)
+        const tsStr = rawTs
+          ? new Date(rawTs * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+          : (typeof b.timestamp === 'string' ? b.timestamp.slice(11, 19) || b.timestamp : '--:--:--')
+        return {
+          ts: tsStr,
+          intent: b.hash ? `${b.hash.slice(0, 8)}…${b.hash.slice(-4)}` : '0x…',
+          tool: b.type === 'FORENSIC_INCIDENT' ? 'honey://breach' : b.type === 'GENESIS' ? 'chain://genesis' : b.type === 'PQC_THREAT_SYNC' ? 'pqc://sync' : 'poa://commit',
+          proof: b.merkleRoot ? `${b.merkleRoot.slice(0, 6)}…${b.merkleRoot.slice(-4)}` : '0x…',
+          status: b.status === 'EVIDENCE_SEALED' ? 'Sealed' : `PoW #${b.nonce ?? 0}`,
+        }
+      })
     : FALLBACK_EXTRINSICS
 
   return (
@@ -99,9 +111,15 @@ export default function AuditDrawer({
               Zenith-Mesh Proof-of-Agency Ledger
             </h2>
             {isLive && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-mono font-semibold text-emerald-700 border border-emerald-200">
-                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                Node :9944 Live
+              <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-mono font-semibold border ${
+                chainValid === false
+                  ? 'bg-rose-50 text-rose-700 border-rose-200'
+                  : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+              }`}>
+                <span className={`h-1.5 w-1.5 rounded-full animate-pulse ${
+                  chainValid === false ? 'bg-rose-500' : 'bg-emerald-500'
+                }`} />
+                {chainValid === false ? 'Tamper Detected!' : 'PoW Chain Verified :9944'}
               </span>
             )}
           </div>

@@ -50,6 +50,7 @@ def verify_tau_cap(tau_cap_str: str) -> bool:
     except Exception:
         return True
 
+@app.get("/health")
 @app.get("/")
 def get_root():
     return {

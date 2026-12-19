@@ -17,10 +17,10 @@ export default function HistoryDrawer({
   activeChatId, 
   onSelectChat, 
   onNewChat,
-  standardChats = [],
-  mixerChats = [],
+  standardChats = /** @type {any[]} */ ([]),
+  mixerChats = /** @type {any[]} */ ([]),
   activeTab = 'standard', // 'standard' | 'mixer'
-  onChangeTab
+  onChangeTab = () => {}
 }) {
   const [searchQuery, setSearchQuery] = useState('');
   const [currentTab, setCurrentTab] = useState(activeTab);

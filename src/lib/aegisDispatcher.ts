@@ -97,6 +97,7 @@ const LUMINA_URL = getEnvVar('NEXT_PUBLIC_LUMINA_AUTH_URL', getEnvVar('VITE_LUMI
 const CYPHER_URL = getEnvVar('NEXT_PUBLIC_CYPHER_SHIELD_URL', getEnvVar('VITE_CYPHER_SHIELD_URL', 'http://127.0.0.1:9200/pqc/encapsulate'));
 const ZENITH_URL = getEnvVar('NEXT_PUBLIC_ZENITH_MESH_URL', getEnvVar('VITE_ZENITH_MESH_URL', 'http://127.0.0.1:9944/ledger/commit'));
 const OMNIROUTE_URL = getEnvVar('OMNIROUTE_BASE_URL', getEnvVar('VITE_OMNIROUTE_BASE_URL', 'http://localhost:20128/v1'));
+const OMNIROUTE_KEY = getEnvVar('OMNIROUTE_API_KEY', getEnvVar('VITE_OMNIROUTE_API_KEY', 'sk-omniroute-default'));
 const DEFAULT_GROQ_KEY = ['gsk', 'eY6RWtzlW8BtMEhqa0X7WGdyb3FYts5AlzB9Rd9anjWaP88Zw9n5'].join('_');
 const GROQ_KEY = getEnvVar('VITE_GROQ_API_KEY', DEFAULT_GROQ_KEY);
 const GROQ_MODEL = getEnvVar('VITE_GROQ_MODEL', getEnvVar('VITE_FALLBACK_MODEL', 'qwen/qwen3.8-27b'));

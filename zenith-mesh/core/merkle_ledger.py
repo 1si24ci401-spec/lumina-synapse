@@ -205,6 +205,7 @@ class MerkleLedger:
             "txHash": tx_hash,
             "incidentId": incident_id,
             "evidenceDigest": "0x" + evidence_digest,
+            "evidenceHash": "0x" + evidence_digest,
             "merkleRoot": merkle_root,
             "vector": vector,
             "canaryToken": canary_token,

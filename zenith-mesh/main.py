@@ -139,6 +139,12 @@ async def get_all_blocks() -> List[Dict[str, Any]]:
     return default_ledger.get_all_blocks()
 
 
+@app.get("/ledger/latest", tags=["Blockchain State"])
+async def get_latest_blocks(limit: int = 10) -> List[Dict[str, Any]]:
+    blocks = default_ledger.get_all_blocks()
+    return blocks[-limit:]
+
+
 # =====================================================================
 # IEEE Zenith-Mesh Protocol Routes
 # =====================================================================
@@ -181,6 +187,7 @@ async def compute_forensic_tuple_endpoint(request_data: ForensicTupleRequest) ->
     )
 
 
+@app.post("/ledger/commit", tags=["Transactions"])
 @app.post("/ledger/extrinsic", tags=["Transactions"])
 async def commit_extrinsic(request_data: CommitIntentRequest) -> Dict[str, Any]:
     receipt = default_ledger.commit_intent(
@@ -209,6 +216,7 @@ async def commit_incident(request_data: CommitIncidentRequest) -> Dict[str, Any]
 # HYPERSPACE FEDERATED LEARNING
 # =====================================================================
 
+@app.post("/fl/aggregate", tags=["Federated Learning"])
 @app.post("/ledger/fl/aggregate", tags=["Federated Learning"])
 async def aggregate_gradients(request_data: GradientAggregationRequest) -> Dict[str, Any]:
     """
@@ -238,7 +246,8 @@ async def aggregate_gradients(request_data: GradientAggregationRequest) -> Dict[
         fed_avg = default_hyperspace_fl.fed_avg_comparison(target_gradients)
 
         return {
-            "status": "AGGREGATION_FINALIZED",
+            "status": "AGGREGATION_SUCCESSFUL",
+            "state": "AGGREGATION_FINALIZED",
             "strategy": "COORDINATE_WISE_MEDIAN_BYZANTINE_FAULT_TOLERANT",
             "dp_applied": request_data.apply_dp,
             "dp_sigma": dp_noise_sigma,

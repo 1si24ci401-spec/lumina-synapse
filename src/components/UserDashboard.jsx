@@ -39,9 +39,9 @@ export default function UserDashboard({
   onOpenModelSelector,
   fusionPair = ['llama-3-local', 'gpt-4o-cloud'],
   onOpenFusionModal,
-  standardChats = [],
+  standardChats = /** @type {any[]} */ ([]),
   setStandardChats,
-  mixerChats = [],
+  mixerChats = /** @type {any[]} */ ([]),
   setMixerChats
 }) {
   const [inputQuery, setInputQuery] = useState('');

@@ -9,6 +9,7 @@ from __future__ import annotations
 import logging
 import os
 import sys
+import time
 import uuid
 from typing import Any, Dict, List, Optional
 
@@ -355,12 +356,18 @@ def trigger_canary_phone_home(payload: CanaryTriggerPayload):
 # =====================================================================
 
 @app.post("/tunnel/encapsulate", response_model=None, tags=["Lattice Operations"])
+@app.post("/pqc/encapsulate", response_model=None, tags=["Lattice Operations"])
 async def encapsulate_tunnel(request_data: EncapsulateRequest) -> Any:
+    # 1. Adversarial probe detection -> Honeypot diversion
+    client_ip = request_data.client_ip or "127.0.0.1"
+    if default_honey_grid.detect_adversarial_probe(request_data.payload):
+        return default_honey_grid.spawn_decoy_payload(attacker_ip=client_ip)
+
+    # 2. Lattice encapsulation with capability token validation
     try:
-        capsule = default_lattice.encapsulate_payload(
+        capsule = default_lattice.encapsulate(
             payload=request_data.payload,
             tau_cap=request_data.tau_cap,
-            client_ip=request_data.client_ip or "127.0.0.1",
         )
         return {
             "status": "ENCAPSULATED",
@@ -374,18 +381,16 @@ async def encapsulate_tunnel(request_data: EncapsulateRequest) -> Any:
             "tau_cap_bound": capsule["tau_cap_bound"],
         }
     except IngressSecurityTrap as trap:
-        receipt = default_honey_grid.divert_connection(
-            client_ip=trap.client_ip,
-            reason=trap.reason,
-            canary_id=f"CANARY-{int(time.time())}",
-        )
+        receipt = default_honey_grid.spawn_decoy_payload(attacker_ip=client_ip)
         return JSONResponse(
             status_code=status.HTTP_403_FORBIDDEN,
             content={
+                "status": "INGRESS_SECURITY_TRAP",
                 "error": "SECURITY_TRAP_TRIGGERED",
-                "message": "Sovereign transport violation detected. Session diverted to Shadow Honeypot Grid.",
-                "sandbox_id": receipt["sandbox_id"],
-                "canary_id": receipt["canary_id"],
+                "message": "Sovereign transport violation detected. Capability token missing or invalid.",
+                "detail": str(trap),
+                "sandbox_id": receipt["incident_record"]["canaryId"],
+                "canary_id": receipt["canary_beacon"],
                 "honeypot_active": True,
             },
         )

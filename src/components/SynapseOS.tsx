@@ -51,7 +51,7 @@ export default function SynapseOS({
   const [isFusionModalOpen, setIsFusionModalOpen] = useState(false)
   const [isGraphOpen, setIsGraphOpen] = useState(false)
 
-  const activeMainModel = ALL_MODELS.find((m) => m.id === activeMainModelId) || ALL_MODELS[0]
+  const activeMainModel = ALL_MODELS.find((m: any) => m.id === activeMainModelId) || ALL_MODELS[0]
 
   // If in honeypot decoy mode, ensure navigation cannot open the removed sensitive studios
   useEffect(() => {
@@ -196,7 +196,7 @@ export default function SynapseOS({
         <div className="pl-16 sm:pl-20 min-h-screen bg-slate-950">
           <CypherShieldStudio
             onBack={() => setActiveView('new-chat')}
-            onNavigate={(view: string) => setActiveView(view)}
+            onNavigate={(view: any) => setActiveView(view)}
           />
         </div>
       )}
@@ -206,7 +206,7 @@ export default function SynapseOS({
         <div className="pl-16 sm:pl-20 min-h-screen bg-[#0a0a0c]">
           <ZenithMeshStudio
             onBack={() => setActiveView('new-chat')}
-            onNavigate={(view: string) => setActiveView(view)}
+            onNavigate={(view: any) => setActiveView(view)}
           />
         </div>
       )}
@@ -216,7 +216,7 @@ export default function SynapseOS({
         <div className="pl-16 sm:pl-20 min-h-screen bg-slate-950">
           <AutonomousAgentStudio
             onBack={() => setActiveView('new-chat')}
-            onNavigate={(view: string) => setActiveView(view)}
+            onNavigate={(view: any) => setActiveView(view)}
           />
         </div>
       )}

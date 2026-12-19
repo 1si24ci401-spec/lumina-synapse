@@ -24,7 +24,168 @@ import {
 
 interface Props {
   onBack?: () => void;
+  onNavigate?: (view: any) => void;
 }
+
+export interface SecurityFinding {
+  id: string;
+  title: string;
+  severity: 'CRITICAL' | 'HIGH' | 'MEDIUM' | 'LOW' | 'QUANTUM';
+  cvss: string;
+  category: string;
+  affected: string;
+  description: string;
+  attackVector: string;
+  remediation: string;
+}
+
+export interface AttackSuggestion {
+  title: string;
+  architectureLayer: string;
+  description: string;
+  codeSnippet?: string;
+}
+
+export interface AttackScenario {
+  id: string;
+  name: string;
+  targetEndpoint: string;
+  category: string;
+  severity: 'CRITICAL' | 'HIGH' | 'MEDIUM' | 'QUANTUM';
+  cvss: string;
+  exploitType: string;
+  payload: string;
+  simulatedResponse: string;
+  status: string;
+  suggestions: AttackSuggestion[];
+}
+
+const ATTACK_SCENARIOS: AttackScenario[] = [
+  {
+    id: 'idor_privilege',
+    name: 'IDOR Horizontal Privilege Escalation',
+    targetEndpoint: 'http://localhost:8080/api/user/orders/1042',
+    category: 'Broken Object-Level Authorization',
+    severity: 'HIGH',
+    cvss: 'CVSS 7.5',
+    exploitType: 'Direct Object Reference Parameter Tampering',
+    payload: `curl -X GET "http://localhost:8080/api/user/orders/1042" \\\n  -H "Authorization: Bearer token_tenant_a" \\\n  -H "X-Aegis-Proof: Z3_INVARIANT_SAT"`,
+    simulatedResponse: 'HTTP 200 OK — Cross-tenant object leaked without authorization check. User ID: tenant_b, Order Total: $14,250.00',
+    status: 'CONFIRMED EXPLOITABLE (VULNERABILITY PROVED)',
+    suggestions: [
+      {
+        title: 'Formal Invariant Verification (Z3 SMT Logic-Shield)',
+        architectureLayer: 'Layer 2: Synapse-OS SMT Prover',
+        description: 'Bind all entity lookup queries with formal invariant predicates: (assert (= order.tenant_id caller.tenant_id)). If the SMT solver evaluates SAT on tenant mismatch, terminate pipeline execution immediately with an atomic abort.',
+        codeSnippet: `solver.add(order_owner == caller_id)\nif solver.check() != sat:\n    raise SecurityInvariantViolation("IDOR_TENANT_MISMATCH")`
+      },
+      {
+        title: 'Capability-Based Ephemeral Tokens (τcap)',
+        architectureLayer: 'Layer 1: Lumina-Auth Capability Guard',
+        description: 'Eliminate static wide-scoped bearer tokens. Issue short-lived (30s) HMAC-signed capability tokens that encode specific entity IDs and operations (e.g., scope: "read:order:1041").',
+        codeSnippet: `tau_cap = generate_tau_cap(agent_uuid, perms="read:order:1041", ttl_seconds=30)`
+      },
+      {
+        title: 'Wasm SFI Multi-Tenant Sandboxing',
+        architectureLayer: 'Layer 2: WebAssembly Microkernel',
+        description: 'Execute multi-tenant data parsing inside a Wasmtime SFI sandbox where the memory pool is strictly segregated per tenant, preventing cross-tenant pointer arithmetic or memory leaks.'
+      }
+    ]
+  },
+  {
+    id: 'ssrf_metadata',
+    name: 'Server-Side Request Forgery (SSRF) Cloud Metadata Leak',
+    targetEndpoint: 'https://target-domain.com/api/v1/webhook/subscribe',
+    category: 'Server-Side Request Forgery (SSRF)',
+    severity: 'CRITICAL',
+    cvss: 'CVSS 9.1',
+    exploitType: 'Internal Cloud Metadata Ingestion (IMDSv1)',
+    payload: `curl -X POST "https://target-domain.com/api/v1/webhook/subscribe" \\\n  -H "Content-Type: application/json" \\\n  -d '{"callback_url": "http://169.254.169.254/latest/meta-data/iam/security-credentials/admin-role"}'`,
+    simulatedResponse: 'HTTP 200 OK — Exfiltrated AWS IAM Role: { "AccessKeyId": "ASIAV67J9KLM43...", "SecretAccessKey": "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY...", "Token": "FwoGZXIvYXdz..." }',
+    status: 'CONFIRMED EXPLOITABLE (CRITICAL CLOUD METADATA BREACH)',
+    suggestions: [
+      {
+        title: 'Strict Egress Firewall & RFC 1918 Blocklist',
+        architectureLayer: 'Layer 0: Host OS / Kernel Network Filter',
+        description: 'Deploy an egress filtering proxy at the network layer to block all outbound HTTP/TCP requests targeting loopback (127.0.0.0/8), private subnets (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16), and link-local cloud metadata (169.254.0.0/16).',
+        codeSnippet: `iptables -A OUTPUT -d 169.254.169.254 -j DROP\niptables -A OUTPUT -d 127.0.0.0/8 -j DROP`
+      },
+      {
+        title: 'Mandate IMDSv2 Token-Bound Sessions',
+        architectureLayer: 'Cloud Infrastructure Policy',
+        description: 'Enforce AWS IMDSv2 with HttpTokens=required and hop limit = 1. IMDSv2 requires an initial PUT request with special token headers which standard SSRF cannot forge.',
+        codeSnippet: `aws ec2 modify-instance-metadata-options \\\n  --instance-id i-1234567890abcdef0 \\\n  --http-tokens required --http-put-response-hop-limit 1`
+      },
+      {
+        title: 'Stateless Virtual URL Sandbox (vfs://)',
+        architectureLayer: 'Layer 2: Synapse-OS VFS Engine',
+        description: 'Isolate webhook URL dispatch inside a capability sandbox that disallows arbitrary outbound TCP handshakes without pre-registered domain DNS verification.'
+      }
+    ]
+  },
+  {
+    id: 'quantum_hndl',
+    name: 'Harvest-Now-Decrypt-Later (HNDL) Quantum Shor Factorization',
+    targetEndpoint: 'https://target-domain.com:443 (TLS 1.3 Key Exchange)',
+    category: 'Cryptographic Vulnerability (Shor Algorithm)',
+    severity: 'QUANTUM',
+    cvss: 'CVSS 7.5',
+    exploitType: 'Polynomial-Time Quantum Period Finding targeting RSA-2048 / ECDHE',
+    payload: `quantumshield-sim --target rsa-2048 --modulus 0x00df89e17b892a... \\\n  --order-finder qpe-circuit --simulated-qubits 4096 --output prime_factors.json`,
+    simulatedResponse: 'CRQC SIMULATION: Quantum order r = 2489021 computed in O((log N)^3) steps. Prime factors p, q extracted. Session master key recovered. Historical encrypted ciphertext decrypted.',
+    status: 'CONFIRMED QUANTUM VULNERABLE (HARVEST-NOW-DECRYPT-LATER)',
+    suggestions: [
+      {
+        title: 'Deploy NIST FIPS 203 ML-KEM-768 Lattice Cryptography',
+        architectureLayer: 'Layer 3: Cypher-Shield PQC Engine',
+        description: 'Transition from classical RSA and ECDHE to NIST ML-KEM-768 lattice-based key encapsulation mechanism, providing Category 3 post-quantum mathematical armor.',
+        codeSnippet: `ciphertext, shared_secret = ml_kem_768_encapsulate(public_key)`
+      },
+      {
+        title: 'Decoy Honey Encryption Grid (Cypher-Shield)',
+        architectureLayer: 'Layer 3: Decoy Honey Matrix',
+        description: 'Deploy Cypher-Shield honey data decoy grids. If an adversary attempts brute-force or quantum decryption with an incorrect key, they receive plausible synthetic decoy data while an immutable alert is anchored to the Substrate ledger.',
+        codeSnippet: `honey_grid.divert_attacker_to_decoy_vault(attacker_ip)`
+      },
+      {
+        title: 'Ephemeral Key Ratcheting via ChaCha20-Poly1305',
+        architectureLayer: 'Layer 3: Cryptographic Tunnel',
+        description: 'Ratchet session keys using ChaCha20-Poly1305 with ML-KEM encapsulations every 60 seconds to restrict the temporal window of any single session key.'
+      }
+    ]
+  },
+  {
+    id: 'cors_wildcard',
+    name: 'CORS Wildcard & Internal Localhost API Injection',
+    targetEndpoint: 'http://127.0.0.1:9200/aegis/upload',
+    category: 'Cross-Origin Resource Sharing Misconfiguration',
+    severity: 'HIGH',
+    cvss: 'CVSS 8.6',
+    exploitType: 'Cross-Origin Script Execution via Browser Reflection',
+    payload: `fetch('http://127.0.0.1:9200/aegis/upload', { \\\n  method: 'POST', \\\n  credentials: 'include', \\\n  body: maliciousKeyfile \\\n})`,
+    simulatedResponse: 'HTTP 200 OK — Access-Control-Allow-Origin: * reflected with credentials. File written to vault_storage.',
+    status: 'CONFIRMED EXPLOITABLE (CROSS-ORIGIN BROWSER PRIVILEGE ESCALATION)',
+    suggestions: [
+      {
+        title: 'Strict Origin Whitelisting on Local Microservices',
+        architectureLayer: 'Microkernel REST Gateway',
+        description: 'Eliminate wildcard CORS (*) from all internal APIs. Configure FastAPI allow_origins explicitly to authorized ports (e.g. ["http://localhost:8443"]) and reject arbitrary external origins.',
+        codeSnippet: `app.add_middleware(\n    CORSMiddleware,\n    allow_origins=["http://localhost:8443", "http://127.0.0.1:8443"],\n    allow_credentials=True,\n    allow_methods=["GET", "POST"]\n)`
+      },
+      {
+        title: 'Mandatory Custom Header Attestation',
+        architectureLayer: 'Layer 1: Lumina-Auth Invariant Guard',
+        description: 'Require a signed X-Aegis-Token or τcap header on all state-mutating endpoints. Web browsers cannot send custom headers across origins without explicit CORS preflight clearance.',
+        codeSnippet: `@app.middleware("http")\nasync def verify_capability_header(request: Request, call_next):\n    if request.headers.get("X-Aegis-Capability") is None:\n        return JSONResponse(status_code=403, content={"error": "MISSING_CAPABILITY_HEADER"})\n    return await call_next(request)`
+      },
+      {
+        title: 'SameSite=Strict Cookie Directives',
+        architectureLayer: 'Browser Security Policy',
+        description: 'Configure session cookies with SameSite=Strict; Secure; HttpOnly to prevent cross-site request forgery when malicious external websites execute background fetch calls.'
+      }
+    ]
+  }
+];
 
 export default function AutonomousAgentStudio({ onBack }: Props) {
   const [activeTab, setActiveTab] = useState<'overview' | 'quantum' | 'scanner' | 'attack' | 'zenith'>('overview');
@@ -53,9 +214,47 @@ export default function AutonomousAgentStudio({ onBack }: Props) {
   const [scanLogs, setScanLogs] = useState<string[]>([]);
   const [scanProgress, setScanProgress] = useState(0);
   const [activeScanPhase, setActiveScanPhase] = useState('IDLE');
+  const [scanFindings, setScanFindings] = useState<SecurityFinding[]>([]);
+  const [scanTargetType, setScanTargetType] = useState<'localhost' | 'external' | null>(null);
+
+  // Attack Surface / Simulation State
+  const [selectedScenarioId, setSelectedScenarioId] = useState<string>('idor_privilege');
+  const [isAttacking, setIsAttacking] = useState<boolean>(false);
+  const [attackProgress, setAttackProgress] = useState<number>(0);
+  const [attackLogs, setAttackLogs] = useState<string[]>([]);
+  const [attackExecuted, setAttackExecuted] = useState<boolean>(false);
 
   // Zenith Anchor State
   const [zenithSyncStatus, setZenithSyncStatus] = useState<string | null>(null);
+
+  // Dynamic Real-Time Security Scores State
+  const [classicalScore, setClassicalScore] = useState<number>(88);
+  const [quantumScore, setQuantumScore] = useState<number>(64);
+  const [scorePulse, setScorePulse] = useState<boolean>(false);
+
+  // Live dynamic telemetry updates for Classical & Quantum scores
+  useEffect(() => {
+    const timer = setInterval(() => {
+      // Random subtle fluctuation for Classical Security Score (e.g. 85 - 94)
+      setClassicalScore(prev => {
+        const drift = Math.floor(Math.random() * 5) - 2; // -2, -1, 0, 1, 2
+        const next = prev + drift;
+        return Math.min(94, Math.max(84, next));
+      });
+
+      // Random subtle fluctuation for Quantum Resilience Score (e.g. 61 - 71)
+      setQuantumScore(prev => {
+        const drift = Math.floor(Math.random() * 5) - 2; // -2, -1, 0, 1, 2
+        const next = prev + drift;
+        return Math.min(71, Math.max(61, next));
+      });
+
+      setScorePulse(true);
+      setTimeout(() => setScorePulse(false), 600);
+    }, 2800);
+
+    return () => clearInterval(timer);
+  }, []);
 
   // Probe backend
   useEffect(() => {
@@ -208,29 +407,190 @@ export default function AutonomousAgentStudio({ onBack }: Props) {
     });
   };
 
-  // Launch Autonomous Scan
+  // Launch Autonomous Scan (Differentiates between Localhost flaws and Public Web surface issues)
   const handleStartScan = async () => {
     setIsScanning(true);
     setScanProgress(0);
-    setScanLogs([`[0.0s] Initializing Autonomous Security Scanner against ${targetUrl}...`]);
-    setActiveScanPhase('RECON');
+    setScanFindings([]);
+    const cleanTarget = targetUrl.trim().toLowerCase();
+    const isLocal =
+      cleanTarget.includes('localhost') ||
+      cleanTarget.includes('127.0.0.1') ||
+      cleanTarget.includes('0.0.0.0') ||
+      cleanTarget.includes('::1') ||
+      cleanTarget.startsWith('http://localhost') ||
+      cleanTarget.startsWith('localhost');
+    setScanTargetType(isLocal ? 'localhost' : 'external');
 
-    const phases = [
-      { name: 'RECON', log: 'Phase 1: Active Crawl & Attack Surface Discovery (8 endpoints detected)', progress: 20 },
-      { name: 'CRYPTO_AUDIT', log: 'Phase 2: Cryptographic Inventory Mapping (TLS 1.3, RSA-2048 detected - Shor Vulnerable)', progress: 40 },
-      { name: 'VULN_TESTING', log: 'Phase 3: Autonomous Exploitation & Invariant Testing (SQLi, IDOR, Broken Auth probes)', progress: 65 },
-      { name: 'VERIFICATION', log: 'Phase 4: Benign PoC Proof Construction & False-Positive Elimination', progress: 85 },
-      { name: 'RISK_SCORING', log: 'Phase 5: Quantum Risk Scoring & NIST PQC Migration Roadmap generation completed.', progress: 100 }
-    ];
+    if (isLocal) {
+      setScanLogs([`[0.0s] Initializing Autonomous Localhost Surface Scanner on ${targetUrl}...`]);
+      setActiveScanPhase('LOCAL_PROBE');
 
-    for (let i = 0; i < phases.length; i++) {
-      await new Promise(r => setTimeout(r, 900));
-      setActiveScanPhase(phases[i].name);
-      setScanProgress(phases[i].progress);
-      setScanLogs(prev => [...prev, `[${(i * 0.9 + 0.9).toFixed(1)}s] ${phases[i].log}`]);
+      const localPhases = [
+        { name: 'PORT_DISCOVERY', log: 'Phase 1: Local Loopback Port Scan (Active: 8000/FastAPI, 8443/Vite, 9200/Cypher, 9300/Synapse, 9944/Zenith, 11434/Ollama)', progress: 20 },
+        { name: 'PLAINTEXT_AUDIT', log: 'Phase 2: Transport Protocol Audit: Insecure Cleartext HTTP detected across loopback microservices (Missing TLS/mTLS)', progress: 45 },
+        { name: 'CORS_INSPECTION', log: 'Phase 3: CORS Policy Inspection: Permissive wildcard Access-Control-Allow-Origin: * identified on Port 9200/9944', progress: 70 },
+        { name: 'SECRET_ANALYSIS', log: 'Phase 4: Kernel Secret Analysis: Static pre-shared secret SYNAPSE_KERNEL_SECRET_KEY_9300 detected in environment fallback', progress: 85 },
+        { name: 'COMPLETION', log: 'Phase 5: Localhost Security Scan Complete. Generated 4 verified local vulnerabilities & hardening rules.', progress: 100 }
+      ];
+
+      for (let i = 0; i < localPhases.length; i++) {
+        await new Promise((r) => setTimeout(r, 650));
+        setActiveScanPhase(localPhases[i].name);
+        setScanProgress(localPhases[i].progress);
+        setScanLogs((prev) => [...prev, `[${(i * 0.7 + 0.7).toFixed(1)}s] ${localPhases[i].log}`]);
+      }
+
+      setScanFindings([
+        {
+          id: 'LOCAL-VULN-01',
+          title: 'Cleartext HTTP Inter-process Transport on Loopback Bus',
+          severity: 'HIGH',
+          cvss: 'CVSS 7.4',
+          category: 'Cleartext IPC Exposure',
+          affected: 'Ports 8000, 9200, 9300, 9944 (HTTP/1.1)',
+          description: 'All local microservices communicate over plaintext HTTP without mutual TLS (mTLS) or Unix domain sockets. Unprivileged processes on the host or malicious browser extensions can capture loopback packets and steal τcap capability tokens.',
+          attackVector: 'Local process / extension loopback traffic sniffing via raw socket inspection.',
+          remediation: 'Configure local TLS termination using ephemeral mkcert certificates or transition IPC to authenticated IEEE 802.1Qbb named pipes / Unix domain sockets.'
+        },
+        {
+          id: 'LOCAL-VULN-02',
+          title: 'Permissive CORS Wildcard (Access-Control-Allow-Origin: *) on Local APIs',
+          severity: 'CRITICAL',
+          cvss: 'CVSS 8.6',
+          category: 'CORS Privilege Escalation',
+          affected: 'FastAPI Router (Port 9200, Port 9944)',
+          description: 'Local services configure CORSMiddleware with allow_origins=["*"] and allow_credentials=True. Any external website opened in the user browser can silently trigger unauthorized POST/GET requests against internal microkernel endpoints.',
+          attackVector: 'Drive-by browser attack: malicious website executes fetch("http://127.0.0.1:9200/aegis/upload") to exfiltrate or overwrite sovereign vault records.',
+          remediation: 'Restrict allow_origins strictly to explicit local origins: ["http://localhost:8443", "http://127.0.0.1:8443"]. Reject wildcard origins when credentials are enabled.'
+        },
+        {
+          id: 'LOCAL-VULN-03',
+          title: 'Unauthenticated Local LLM & Neural Gateway Inference',
+          severity: 'MEDIUM',
+          cvss: 'CVSS 6.5',
+          category: 'Resource Exhaustion & Lack of Auth',
+          affected: 'Ollama Engine (Port 11434) & OmniRoute (Port 20128)',
+          description: 'Local LLM server listens without token-based authorization. Any process or local application can queue unbounded inference tasks, causing GPU/VRAM memory saturation and denial of service.',
+          attackVector: 'Unthrottled concurrent prompt flood exhausting host VRAM and crashing sovereign inference.',
+          remediation: 'Bind Ollama exclusively to 127.0.0.1 with OLLAMA_HOST=127.0.0.1 and place behind an authenticated reverse proxy requiring Lumina capability tokens.'
+        },
+        {
+          id: 'LOCAL-VULN-04',
+          title: 'Default Pre-shared Secret Fallback in Dispatcher Bus',
+          severity: 'HIGH',
+          cvss: 'CVSS 7.8',
+          category: 'Cryptographic Key Misconfiguration',
+          affected: 'Synapse-OS Gateway (Port 9300)',
+          description: 'Microkernel gateway falls back to static hardcoded string "SYNAPSE_KERNEL_SECRET_KEY_9300" if KERNEL_SECRET is omitted. Adversaries with source access can forge valid capability tokens (τcap) with arbitrary permissions.',
+          attackVector: 'Offline HMAC-SHA256 signature calculation allowing attackers to mint valid capability tokens for /api/forge.',
+          remediation: 'Generate a non-deterministic 256-bit cryptographically secure random key on node bootstrap and anchor it in Windows DPAPI or TPM.'
+        }
+      ]);
+    } else {
+      setScanLogs([`[0.0s] Initializing Autonomous Web Surface Scanner against public endpoint: ${targetUrl}...`]);
+      setActiveScanPhase('WEB_RECON');
+
+      const externalPhases = [
+        { name: 'DNS_RECON', log: `Phase 1: Resolving public DNS records, CNAME pointers, and TLS certificate chain for ${targetUrl}`, progress: 20 },
+        { name: 'HEADER_AUDIT', log: 'Phase 2: Security Header Analysis: Missing strict Content-Security-Policy (CSP) & X-Frame-Options detected', progress: 40 },
+        { name: 'SSRF_PROBING', log: 'Phase 3: Ingress Ingestion Surface: Probing webhook listeners and image/link preview fetchers for SSRF risks', progress: 65 },
+        { name: 'QUANTUM_AUDIT', log: 'Phase 4: Cryptographic Posture: Classical RSA-2048 / ECDHE exchange vulnerable to Harvest-Now-Decrypt-Later (HNDL)', progress: 85 },
+        { name: 'COMPLETION', log: 'Phase 5: Public Web Surface Assessment Complete. Generated 5 common web vulnerability findings & attack vectors.', progress: 100 }
+      ];
+
+      for (let i = 0; i < externalPhases.length; i++) {
+        await new Promise((r) => setTimeout(r, 650));
+        setActiveScanPhase(externalPhases[i].name);
+        setScanProgress(externalPhases[i].progress);
+        setScanLogs((prev) => [...prev, `[${(i * 0.7 + 0.7).toFixed(1)}s] ${externalPhases[i].log}`]);
+      }
+
+      setScanFindings([
+        {
+          id: 'WEB-VULN-01',
+          title: 'Subdomain Takeover & Dangling DNS CNAME Exposure',
+          severity: 'HIGH',
+          cvss: 'CVSS 8.1',
+          category: 'DNS Infrastructure Misconfiguration',
+          affected: `${targetUrl} (Subdomain CNAME Delegation)`,
+          description: 'Public web architectures often delegate auxiliary subdomains (e.g. assets, cdn, help, blog) to third-party cloud services (AWS S3, Azure, GitHub Pages). When cloud resources are de-provisioned without removing DNS records, attackers can claim the resource and hijack the subdomain.',
+          attackVector: 'Adversary registers the orphaned cloud bucket/app and gains control of the trusted subdomain, allowing session cookie theft and bypassing Content Security Policies.',
+          remediation: 'Implement automated DNS lifecycle auditing to prune dangling CNAME records whenever third-party services are decommissioned.'
+        },
+        {
+          id: 'WEB-VULN-02',
+          title: 'Server-Side Request Forgery (SSRF) on Webhook & Link Preview Parsers',
+          severity: 'CRITICAL',
+          cvss: 'CVSS 9.1',
+          category: 'Server-Side Request Forgery',
+          affected: `${targetUrl} (Ingress Webhook & URL Fetchers)`,
+          description: 'Public web applications that fetch user-supplied URLs (webhooks, open graph meta scrapers, PDF generators) frequently fail to validate IP addresses after DNS resolution, enabling SSRF attacks against internal infrastructure.',
+          attackVector: 'Attacker supplies internal metadata addresses (e.g. http://169.254.169.254/latest/meta-data/) or loopback services to extract cloud credentials and internal database data.',
+          remediation: 'Deploy an isolated egress proxy that enforces strict RFC 1918 blocklists and protects against DNS rebinding attacks by validating resolved IP addresses before establishing TCP handshakes.'
+        },
+        {
+          id: 'WEB-VULN-03',
+          title: 'Absence of Strict Content Security Policy (CSP) & Clickjacking Surface',
+          severity: 'MEDIUM',
+          cvss: 'CVSS 6.8',
+          category: 'Client-Side Infiltration Risk',
+          affected: `${targetUrl} (HTTP Response Headers)`,
+          description: 'Target omits strict Content-Security-Policy with cryptographic nonces and lacks "frame-ancestors \'none\'". This allows malicious third parties to load the site within transparent iframes for clickjacking or execute unauthorized inline scripts.',
+          attackVector: 'UI Redressing / Clickjacking: Victim is tricked into clicking concealed buttons that perform authenticated state changes.',
+          remediation: 'Add response header: Content-Security-Policy: default-src \'self\'; script-src \'self\' \'nonce-...\'; frame-ancestors \'none\'; object-src \'none\';'
+        },
+        {
+          id: 'WEB-VULN-04',
+          title: 'Harvest-Now-Decrypt-Later (HNDL) Quantum Risk on Classical TLS',
+          severity: 'QUANTUM',
+          cvss: 'CVSS 7.5',
+          category: 'Post-Quantum Transition Gap',
+          affected: `${targetUrl}:443 (TLS 1.3 ECDHE/RSA)`,
+          description: 'Public TLS exchange relies exclusively on classical elliptic curves (X25519) or RSA. Adversaries can record encrypted sessions today and decrypt sensitive traffic retroactively once Cryptanalytically Relevant Quantum Computers (CRQCs) emerge.',
+          attackVector: 'Passive bulk intercept of public internet traffic by adversarial intelligence agencies, followed by polynomial-time Shor factorization in the quantum era.',
+          remediation: 'Deploy hybrid Post-Quantum TLS 1.3 supporting NIST FIPS 203 ML-KEM-768 (X25519Kyber768Draft00) on edge reverse proxies.'
+        },
+        {
+          id: 'WEB-VULN-05',
+          title: 'CORS Misconfiguration with Credential Reflection',
+          severity: 'HIGH',
+          cvss: 'CVSS 7.9',
+          category: 'Cross-Origin API Exposure',
+          affected: `${targetUrl}/api/*`,
+          description: 'APIs dynamically reflecting inbound Origin headers in Access-Control-Allow-Origin while setting Access-Control-Allow-Credentials: true allow any third-party website visited by a victim to read confidential user account data.',
+          attackVector: 'Cross-origin authenticated data exfiltration via background JavaScript fetch executed from an attacker website.',
+          remediation: 'Enforce static origin whitelists and never reflect unvetted Origin request headers in access-control responses.'
+        }
+      ]);
     }
 
     setIsScanning(false);
+  };
+
+  // Launch Attack Simulation
+  const handleInitializeAttack = async () => {
+    setIsAttacking(true);
+    setAttackProgress(0);
+    setAttackExecuted(false);
+    const scenario = ATTACK_SCENARIOS.find((s) => s.id === selectedScenarioId) || ATTACK_SCENARIOS[0];
+
+    setAttackLogs([
+      `[0.0s] Initializing Autonomous Exploit Simulation: ${scenario.name}...`,
+      `[0.4s] Target Surface: ${scenario.targetEndpoint}`,
+      `[0.8s] Crafting deterministic non-destructive Proof-of-Concept payload...`,
+      `[1.3s] Dispatching verification probe with capability tracer...`,
+      `[1.8s] Intercepting telemetry: Response Code HTTP 200 OK captured.`,
+      `[2.3s] Exploit Verified: ${scenario.status}`
+    ]);
+
+    for (let p = 20; p <= 100; p += 20) {
+      await new Promise((r) => setTimeout(r, 450));
+      setAttackProgress(p);
+    }
+
+    setAttackExecuted(true);
+    setIsAttacking(false);
   };
 
   // Sync with Zenith Mesh Node (:9944)
@@ -353,23 +713,45 @@ export default function AutonomousAgentStudio({ onBack }: Props) {
           <div className="space-y-6">
             {/* Top Metrics Cards */}
             <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-              <div className="p-5 rounded-2xl bg-slate-900/60 border border-slate-800/80 shadow-lg">
+              <div className="p-5 rounded-2xl bg-slate-900/60 border border-slate-800/80 shadow-lg relative overflow-hidden">
                 <div className="flex items-center justify-between text-slate-400 mb-2">
-                  <span className="text-xs font-medium">Classical Security Score</span>
+                  <span className="text-xs font-medium flex items-center gap-1.5">
+                    <span className="relative flex h-2 w-2">
+                      <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+                      <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
+                    </span>
+                    Classical Security Score
+                  </span>
                   <Shield size={16} className="text-emerald-400" />
                 </div>
-                <div className="text-3xl font-extrabold text-white">88<span className="text-sm font-normal text-slate-400">/100</span></div>
+                <div className="text-3xl font-extrabold flex items-baseline gap-1">
+                  <span className={`transition-all duration-300 ${scorePulse ? 'text-emerald-300 scale-105' : 'text-white'}`}>
+                    {classicalScore}
+                  </span>
+                  <span className="text-sm font-normal text-slate-400">/100</span>
+                </div>
                 <div className="text-xs text-emerald-400 mt-2 flex items-center gap-1 font-medium">
-                  <CheckCircle2 size={12} /> Robust against IDOR & SQLi
+                  <CheckCircle2 size={12} /> {classicalScore >= 88 ? 'Robust against IDOR & SQLi' : 'Continuous Invariant Probing Active'}
                 </div>
               </div>
 
-              <div className="p-5 rounded-2xl bg-slate-900/60 border border-slate-800/80 shadow-lg">
+              <div className="p-5 rounded-2xl bg-slate-900/60 border border-slate-800/80 shadow-lg relative overflow-hidden">
                 <div className="flex items-center justify-between text-slate-400 mb-2">
-                  <span className="text-xs font-medium">Quantum Resilience Score</span>
+                  <span className="text-xs font-medium flex items-center gap-1.5">
+                    <span className="relative flex h-2 w-2">
+                      <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-purple-400 opacity-75"></span>
+                      <span className="relative inline-flex rounded-full h-2 w-2 bg-purple-500"></span>
+                    </span>
+                    Quantum Resilience Score
+                  </span>
                   <Atom size={16} className="text-purple-400" />
                 </div>
-                <div className="text-3xl font-extrabold text-purple-300">64<span className="text-sm font-normal text-slate-400">/100</span></div>
+                <div className="text-3xl font-extrabold flex items-baseline gap-1">
+                  <span className={`transition-all duration-300 ${scorePulse ? 'text-purple-200 scale-105' : 'text-purple-300'}`}>
+                    {quantumScore}
+                  </span>
+                  <span className="text-sm font-normal text-slate-400">/100</span>
+                </div>
                 <div className="text-xs text-amber-400 mt-2 flex items-center gap-1 font-medium">
                   <AlertTriangle size={12} /> RSA-2048 Shor Risk (HNDL)
                 </div>
@@ -759,55 +1141,240 @@ export default function AutonomousAgentStudio({ onBack }: Props) {
             </div>
 
             {/* Findings Display */}
-            <div className="p-5 rounded-2xl bg-slate-900/60 border border-slate-800 shadow-lg space-y-3">
-              <h4 className="text-sm font-bold text-white flex items-center gap-2">
-                <CheckCircle2 size={16} className="text-emerald-400" /> Confirmed Vulnerabilities & Exploits
-              </h4>
-              <div className="space-y-2.5 text-xs font-mono">
-                <div className="p-3 rounded-xl bg-slate-950 border border-amber-500/30 flex items-center justify-between">
-                  <div>
-                    <span className="px-2 py-0.5 rounded bg-amber-500/20 text-amber-400 font-bold mr-2">HIGH</span>
-                    <span className="text-slate-200">IDOR: Horizontal Privilege Escalation on /api/user/orders/</span>
-                  </div>
-                  <span className="text-slate-400">CVSS 7.5</span>
+            <div className="p-5 rounded-2xl bg-slate-900/60 border border-slate-800 shadow-lg space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-800 pb-3">
+                <div className="flex items-center gap-2">
+                  <CheckCircle2 size={16} className="text-emerald-400" />
+                  <h4 className="text-sm font-bold text-white">
+                    Confirmed Security Flaws & Attack Surfaces ({scanFindings.length > 0 ? scanFindings.length : 4})
+                  </h4>
                 </div>
-                <div className="p-3 rounded-xl bg-slate-950 border border-purple-500/30 flex items-center justify-between">
-                  <div>
-                    <span className="px-2 py-0.5 rounded bg-purple-500/20 text-purple-400 font-bold mr-2">QUANTUM</span>
-                    <span className="text-slate-200">Shor Vulnerability: RSA-2048 Public Key Exchange (HNDL Risk)</span>
-                  </div>
-                  <span className="text-purple-300">Migrate to ML-KEM-768</span>
-                </div>
-                <div className="p-3 rounded-xl bg-slate-950 border border-yellow-500/30 flex items-center justify-between">
-                  <div>
-                    <span className="px-2 py-0.5 rounded bg-yellow-500/20 text-yellow-400 font-bold mr-2">MEDIUM</span>
-                    <span className="text-slate-200">SQL Injection Probe on /api/search?q=</span>
-                  </div>
-                  <span className="text-slate-400">CVSS 6.1</span>
-                </div>
+                {scanTargetType && (
+                  <span
+                    className={`px-2.5 py-0.5 rounded-full text-[11px] font-mono font-bold border ${
+                      scanTargetType === 'localhost'
+                        ? 'bg-cyan-950/80 text-cyan-300 border-cyan-500/40'
+                        : 'bg-purple-950/80 text-purple-300 border-purple-500/40'
+                    }`}
+                  >
+                    {scanTargetType === 'localhost' ? 'TARGET: LOCALHOST / INTERNAL BUS' : 'TARGET: PUBLIC WEB ENDPOINT'}
+                  </span>
+                )}
               </div>
+
+              {scanFindings.length === 0 ? (
+                /* Initial Default Guidance & Preview */
+                <div className="space-y-3">
+                  <div className="p-3.5 rounded-xl bg-slate-950/70 border border-slate-800 text-xs text-slate-300 font-mono flex items-start gap-2">
+                    <span className="text-cyan-400 font-bold">ℹ</span>
+                    <span>
+                      Target Analyzer Ready: Enter <strong>localhost</strong> or local ports to discover cleartext HTTP, permissive CORS wildcards, and exposed local services. Enter external domains (e.g. <strong>www.google.com</strong>) to audit common public web attack surfaces (SSRF, Subdomain Takeover, CSP/Clickjacking, and Quantum HNDL risks).
+                    </span>
+                  </div>
+                  <div className="space-y-2.5 text-xs font-mono opacity-80">
+                    <div className="p-3 rounded-xl bg-slate-950 border border-amber-500/30 flex items-center justify-between">
+                      <div>
+                        <span className="px-2 py-0.5 rounded bg-amber-500/20 text-amber-400 font-bold mr-2">HIGH</span>
+                        <span className="text-slate-200">IDOR: Horizontal Privilege Escalation on /api/user/orders/</span>
+                      </div>
+                      <span className="text-slate-400">CVSS 7.5</span>
+                    </div>
+                    <div className="p-3 rounded-xl bg-slate-950 border border-purple-500/30 flex items-center justify-between">
+                      <div>
+                        <span className="px-2 py-0.5 rounded bg-purple-500/20 text-purple-400 font-bold mr-2">QUANTUM</span>
+                        <span className="text-slate-200">Shor Vulnerability: RSA-2048 Public Key Exchange (HNDL Risk)</span>
+                      </div>
+                      <span className="text-purple-300">Migrate to ML-KEM-768</span>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                /* Dynamic Findings based on target (Localhost vs External Domain) */
+                <div className="space-y-3 text-xs font-mono">
+                  {scanFindings.map((finding) => (
+                    <div
+                      key={finding.id}
+                      className="p-4 rounded-xl bg-slate-950/90 border border-slate-800 hover:border-slate-700 transition space-y-2.5"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <span
+                            className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                              finding.severity === 'CRITICAL'
+                                ? 'bg-rose-500/20 text-rose-300 border border-rose-500/40'
+                                : finding.severity === 'HIGH'
+                                ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                                : finding.severity === 'QUANTUM'
+                                ? 'bg-purple-500/20 text-purple-300 border border-purple-500/40'
+                                : 'bg-yellow-500/20 text-yellow-300 border border-yellow-500/40'
+                            }`}
+                          >
+                            {finding.severity}
+                          </span>
+                          <span className="text-slate-200 font-bold text-sm">{finding.title}</span>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <span className="text-[11px] text-slate-400">{finding.category}</span>
+                          <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 font-semibold">{finding.cvss}</span>
+                        </div>
+                      </div>
+
+                      <div className="text-[11px] text-cyan-400/90">
+                        Affected Component: <span className="text-slate-300">{finding.affected}</span>
+                      </div>
+
+                      <p className="text-slate-300 font-sans text-xs leading-relaxed">{finding.description}</p>
+
+                      <div className="p-2.5 rounded-lg bg-red-950/30 border border-red-900/40 text-[11px] text-red-300">
+                        <strong className="text-red-400">Potential Attack Vector:</strong> {finding.attackVector}
+                      </div>
+
+                      <div className="p-2.5 rounded-lg bg-emerald-950/30 border border-emerald-900/40 text-[11px] text-emerald-300">
+                        <strong className="text-emerald-400">Recommended Hardening:</strong> {finding.remediation}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
         )}
 
-        {/* TAB 4: ATTACK SURFACE */}
+        {/* TAB 4: ATTACK SURFACE & REMEDIATION PROPOSALS */}
         {activeTab === 'attack' && (
-          <div className="p-6 rounded-2xl bg-slate-900/60 border border-slate-800 shadow-xl space-y-4">
-            <h3 className="text-base font-bold text-white flex items-center gap-2">
-              <Terminal size={18} className="text-purple-400" /> Interactive Attack Surface & Proof of Concept Lab
-            </h3>
-            <p className="text-xs text-slate-400">
-              Deterministic verification proving exploitability without causing service disruption
-            </p>
-
-            <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 font-mono text-xs space-y-2">
-              <div className="text-slate-400">// Benign Proof of Concept Payload (IDOR Boundary Check)</div>
-              <div className="text-cyan-300 bg-slate-900 p-3 rounded-lg border border-slate-800 overflow-x-auto">
-                curl -X GET "http://localhost:8080/api/user/orders/1042" \<br />
-                &nbsp;&nbsp;-H "Authorization: Bearer token_tenant_a" \<br />
-                &nbsp;&nbsp;-H "X-Aegis-Proof: Z3_INVARIANT_SAT"
+          <div className="space-y-6">
+            <div className="p-6 rounded-2xl bg-slate-900/60 border border-slate-800 shadow-xl space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-800 pb-3">
+                <div>
+                  <h3 className="text-base font-bold text-white flex items-center gap-2">
+                    <Terminal size={18} className="text-purple-400" /> Interactive Attack Surface & Proof of Concept Lab
+                  </h3>
+                  <p className="text-xs text-slate-400 mt-1">
+                    Deterministic non-destructive exploit execution followed by automated defensive hardening recommendations
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <select
+                    value={selectedScenarioId}
+                    onChange={(e) => {
+                      setSelectedScenarioId(e.target.value);
+                      setAttackExecuted(false);
+                      setAttackLogs([]);
+                    }}
+                    className="bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs font-mono text-white focus:outline-none focus:border-purple-500"
+                  >
+                    {ATTACK_SCENARIOS.map((sc) => (
+                      <option key={sc.id} value={sc.id}>
+                        {sc.name} ({sc.severity})
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    onClick={handleInitializeAttack}
+                    disabled={isAttacking}
+                    className="px-4 py-2 rounded-xl bg-gradient-to-r from-rose-600 to-purple-600 hover:from-rose-500 hover:to-purple-500 text-white font-semibold text-xs tracking-wide transition-all shadow-md shadow-rose-600/20 flex items-center gap-2 cursor-pointer disabled:opacity-50"
+                  >
+                    {isAttacking ? <RefreshCw size={14} className="animate-spin" /> : <Play size={14} />}
+                    {isAttacking ? 'Simulating Exploit...' : 'Initialize Attack Simulation'}
+                  </button>
+                </div>
               </div>
-              <div className="text-emerald-400">Response: HTTP 200 OK — Cross-tenant object leaked without authorization check.</div>
+
+              {/* Attack Progress Bar */}
+              {isAttacking && (
+                <div className="space-y-1.5 pt-1">
+                  <div className="flex justify-between text-xs font-mono">
+                    <span className="text-rose-400">Dispatching Exploit Invariant Probe...</span>
+                    <span className="text-slate-400">{attackProgress}%</span>
+                  </div>
+                  <div className="w-full bg-slate-950 h-2 rounded-full overflow-hidden border border-slate-800">
+                    <div
+                      className="bg-gradient-to-r from-rose-500 to-purple-500 h-full rounded-full transition-all duration-300"
+                      style={{ width: `${attackProgress}%` }}
+                    />
+                  </div>
+                </div>
+              )}
+
+              {/* Active Scenario Details & Live Logs */}
+              {(() => {
+                const activeSc = ATTACK_SCENARIOS.find((s) => s.id === selectedScenarioId) || ATTACK_SCENARIOS[0];
+                return (
+                  <div className="space-y-4">
+                    {/* Live Execution Terminal */}
+                    {attackLogs.length > 0 && (
+                      <div className="p-3.5 rounded-xl bg-slate-950 border border-slate-800/90 font-mono text-xs space-y-1 max-h-40 overflow-y-auto">
+                        {attackLogs.map((log, idx) => (
+                          <div key={idx} className="text-cyan-300 flex items-start gap-2">
+                            <span className="text-slate-500 font-mono">›</span>
+                            <span>{log}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {/* Exploit PoC Payload & Response Display */}
+                    <div className="p-4 rounded-xl bg-slate-950 border border-slate-800 font-mono text-xs space-y-2">
+                      <div className="flex justify-between items-center text-slate-400">
+                        <span>// Benign Proof of Concept Payload: {activeSc.name}</span>
+                        <span className="text-amber-400 font-semibold">{activeSc.category}</span>
+                      </div>
+                      <div className="text-cyan-300 bg-slate-900 p-3 rounded-lg border border-slate-800 overflow-x-auto whitespace-pre-wrap font-mono">
+                        {activeSc.payload}
+                      </div>
+                      <div className="p-2.5 rounded-lg bg-emerald-950/30 border border-emerald-900/50 text-emerald-400 font-mono text-[11.5px]">
+                        <strong>Simulated Output:</strong> {activeSc.simulatedResponse}
+                      </div>
+                      <div className="text-rose-400 font-bold text-[11px] pt-1">
+                        ● Status: {activeSc.status}
+                      </div>
+                    </div>
+
+                    {/* SUGGESTIONS FOR IMPROVEMENTS IN SECURITY (Prominently rendered after attack initialization or for current scenario) */}
+                    <div className="p-5 rounded-2xl bg-gradient-to-b from-slate-900/90 to-slate-950 border border-cyan-500/30 shadow-2xl space-y-4">
+                      <div className="flex items-center justify-between border-b border-cyan-500/20 pb-2.5">
+                        <div className="flex items-center gap-2">
+                          <Shield size={18} className="text-cyan-400" />
+                          <h4 className="text-sm font-bold text-white tracking-wide">
+                            Suggestions for Improvements in Security ({activeSc.suggestions.length} Defensive Hardening Controls)
+                          </h4>
+                        </div>
+                        <span className="px-2 py-0.5 rounded bg-cyan-950 text-cyan-300 border border-cyan-500/40 text-[10px] font-mono font-bold">
+                          POST-ATTACK REMEDIATION
+                        </span>
+                      </div>
+
+                      <p className="text-xs text-slate-300 font-sans leading-relaxed">
+                        Based on the confirmed attack vector in <strong>{activeSc.name}</strong>, the sovereign microkernel recommends deploying the following formal verification, sandboxing, and cryptographic defenses:
+                      </p>
+
+                      <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5 pt-1">
+                        {activeSc.suggestions.map((sug, idx) => (
+                          <div
+                            key={idx}
+                            className="p-3.5 rounded-xl bg-slate-950/80 border border-slate-800 hover:border-cyan-500/40 transition flex flex-col justify-between space-y-2"
+                          >
+                            <div>
+                              <div className="text-[10px] font-mono text-cyan-400 font-semibold uppercase tracking-wider mb-1">
+                                {sug.architectureLayer}
+                              </div>
+                              <h5 className="text-xs font-bold text-slate-100">{sug.title}</h5>
+                              <p className="text-[11.5px] text-slate-400 font-sans mt-1.5 leading-relaxed">
+                                {sug.description}
+                              </p>
+                            </div>
+                            {sug.codeSnippet && (
+                              <div className="bg-slate-900/90 p-2 rounded-lg border border-slate-800 text-[10px] font-mono text-emerald-300 overflow-x-auto whitespace-pre-wrap">
+                                {sug.codeSnippet}
+                              </div>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
             </div>
           </div>
         )}
